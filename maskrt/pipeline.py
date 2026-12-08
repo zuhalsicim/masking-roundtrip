@@ -185,7 +185,7 @@ def run_model(
             "license": llm.LLM_LICENSE,
             "runtime": f"llama.cpp llama-server {llm.LLAMA_CPP_VERSION}, CPU, one request at a time",
         },
-        "decoding": {"temperature": 0, "top_k": 1, "seed": 0, "max_new_tokens": max_new_tokens},
+        "decoding": {**llm.DECODING, "max_new_tokens": max_new_tokens},
         "input": f"texts masked by the '{detector}' detector",
         "prompts": {v: llm.PROMPTS[v] for v in variants},
         "server_start_seconds": round(load_s, 1),

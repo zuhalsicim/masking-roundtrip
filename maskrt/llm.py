@@ -38,6 +38,8 @@ PROMPTS = {
     "plain": TASK + "\n\nMessage:\n{text}",
     "instructed": TASK + "\n\n" + PLACEHOLDER_RULE + "\n\nMessage:\n{text}",
 }
+# Greedy decoding. LlamaServer.chat sends this, and the recorded run uses the same values.
+DECODING = {"temperature": 0, "top_k": 1, "seed": 0}
 
 
 def server_executable() -> str:
@@ -106,9 +108,7 @@ class LlamaServer:
         body = {
             "messages": [{"role": "user", "content": prompt}],
             "max_tokens": max_tokens,
-            "temperature": 0.0,
-            "top_k": 1,
-            "seed": 0,
+            **DECODING,
         }
         req = urllib.request.Request(
             f"http://127.0.0.1:{self.port}/v1/chat/completions",

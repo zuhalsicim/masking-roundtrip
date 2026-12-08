@@ -141,7 +141,7 @@ _ANY_ALIAS = "|".join(_alias_regex(a) for a in _ALIASES)
 STRICT = re.compile(r"\[(?P<type>[A-Z]+(?:_[A-Z]+)*)_(?P<num>\d+)\]")
 # Tolerant form: any bracket or none, any case, space / underscore / hyphen / nothing before the number.
 ROBUST = re.compile(
-    rf"(?P<open>[\[\(\{{<]\s*)?\b(?P<type>{_ANY_ALIAS})(?P<sep>[\s_-]?)(?P<num>\d{{1,3}})\b(?P<close>\s*[\]\)\}}>])?",
+    rf"(?P<open>[\[\(\{{<]\s*)?\b(?P<type>{_ANY_ALIAS})(?P<sep>[\s_-]?)(?P<num>\d+)\b(?P<close>\s*[\]\)\}}>])?",
     re.IGNORECASE,
 )
 

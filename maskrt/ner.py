@@ -85,7 +85,7 @@ class MultiNer:
     def __init__(self) -> None:
         self.nlp = _load(SPACY_MODELS["multi"])
 
-    def __call__(self, text: str, lang: str) -> list[Detection]:
+    def __call__(self, text: str, _lang: str) -> list[Detection]:
         return _entities(self.nlp, text, "ner")
 
 

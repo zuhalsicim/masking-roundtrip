@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright (c) 2026 Zuhal Karadavut
 
-from maskrt.masking import find_placeholders, mask, unmask_robust, unmask_strict
+from maskrt.masking import find_placeholders, mask, placeholder, unmask_robust, unmask_strict
 from maskrt.spans import Detection, merge
 
 
@@ -114,6 +114,16 @@ def test_find_placeholders_marks_exact_and_altered() -> None:
         ("[PERSON_1]", False),
         ("[EMAIL_2]", True),
     ]
+
+
+def test_index_1000_round_trips() -> None:
+    token = placeholder("PERSON", 1000)
+    assert token == "[PERSON_1000]"
+    found = find_placeholders(token)
+    assert [(f.num, f.exact, f.placeholder) for f in found] == [(1000, True, token)]
+    mapping = {token: "Jana Weber"}
+    assert unmask_strict(f"see {token}.", mapping) == "see Jana Weber."
+    assert unmask_robust(f"see {token}.", mapping) == "see Jana Weber."
 
 
 def test_round_trip_without_a_model_gives_back_the_original() -> None:
