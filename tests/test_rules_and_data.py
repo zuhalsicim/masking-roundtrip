@@ -53,12 +53,47 @@ def test_title_names_do_not_cross_line_breaks() -> None:
     assert masked.mapping == {"[PERSON_1]": "Müller", "[PERSON_2]": "Anna Schmidt"}
 
 
+def test_name_before_parenthetical_birth_date_is_masked() -> None:
+    text = (
+        "New starters in December:\n"
+        "- Isla McKenzie (DOB 1999-04-12), marketing intern\n"
+        "- Arjun Mehta (DOB 1994-10-03), backend developer, starts 1 Dec 2026\n"
+        "Laptops (asset tags 7781 and 7782) are ordered."
+    )
+    assert found(text) == [
+        ("PERSON", "Isla McKenzie"),
+        ("DATE_OF_BIRTH", "1999-04-12"),
+        ("PERSON", "Arjun Mehta"),
+        ("DATE_OF_BIRTH", "1994-10-03"),
+    ]
+    masked = mask(text, detect_rules(text))
+    assert "Isla McKenzie" not in masked.masked
+    assert "Arjun Mehta" not in masked.masked
+    assert "[PERSON_1] (DOB [DATE_OF_BIRTH_1])" in masked.masked
+    assert "[PERSON_2] (DOB [DATE_OF_BIRTH_2])" in masked.masked
+
+
+def test_parenthetical_birth_date_rule_handles_german_titles_and_non_matches() -> None:
+    assert found("- Emma Sauer (* 04.07.2001), Werkstudentin") == [
+        ("PERSON", "Emma Sauer"),
+        ("DATE_OF_BIRTH", "04.07.2001"),
+    ]
+    assert found("Frau Emma Sauer (geb. 04.07.2001)") == [
+        ("PERSON", "Emma Sauer"),
+        ("DATE_OF_BIRTH", "04.07.2001"),
+    ]
+    assert found("Isla McKenzie (asset tag 7781)") == []
+    assert found("Isla McKenzie\n(DOB 1999-04-12)") == [("DATE_OF_BIRTH", "1999-04-12")]
+    assert found("22301 Hamburg, geb. 11.11.1990") == [("DATE_OF_BIRTH", "11.11.1990")]
+
+
 def test_title_names_in_the_corpus_lie_inside_labelled_people() -> None:
     published_leaks_now_covered = {
         ("de-04", "Sommer"),
         ("de-09", "Nguyen"),
         ("de-17", "Bauer"),
         ("de-18", "Petrović"),
+        ("en-17", "Isla McKenzie"),
         ("en-20", "Achterberg"),
     }
     covered: set[tuple[str, str]] = set()
@@ -72,6 +107,7 @@ def test_title_names_in_the_corpus_lie_inside_labelled_people() -> None:
             if any(det.start <= span.start and span.end <= det.end for det in detections):
                 covered.add((doc.id, span.text))
     assert published_leaks_now_covered <= covered
+    assert ("en-17", "Arjun Mehta") in covered
 
 
 def test_english_formats() -> None:
