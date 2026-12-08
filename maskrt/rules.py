@@ -99,6 +99,21 @@ _UK_POSTCODE = r"[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}"
 _EN_CITY = rf",\s*[A-Z][a-z]+(?: [A-Z][a-z]+)?(?:,? (?:{_UK_POSTCODE})|, [A-Z]{{2}} \d{{5}}(?:-\d{{4}})?)?"
 _ADDRESS = re.compile(rf"\b(?:{_DE_STREET}(?:{_DE_CITY})?|{_EN_STREET}(?:{_EN_CITY})?)")
 
+# A title is not the personal data. The capitalized name after it is.
+# Longer titles come first so "Mrs" is not read as "Mr" and "Herrn" is not read as "Herr".
+_TITLE = r"(?:Herrn|Herr|Frau|Mrs\.?|Miss|Ms\.?|Mr\.?|Dr\.|Prof\.)"
+_NAME_WORD = r"[A-ZÄÖÜÁÉÍÓÚÀÈÌÒÙÂÊÎÔÛÃÕÑ][\w'\-]*"
+_TITLE_NAME = re.compile(rf"\b(?:{_TITLE}[ \t]+)+({_NAME_WORD}(?:[ \t]+{_NAME_WORD}){{0,2}})")
+
+# A capitalized full name right before a parenthetical birth-date cue, such as
+# "Isla McKenzie (DOB 1999-04-12)" or "Emma Sauer (* 04.07.2001)".
+_NON_TITLE_NAME_WORD = rf"(?!{_TITLE}(?=[ \t])){_NAME_WORD}"
+_PAREN_BIRTH_CUE = r"(?:(?i:DOB|D\.O\.B\.|date of birth|born|geb\.|geboren|Geburtsdatum)|\*)"
+_BIRTH_CUE_NAME = re.compile(
+    rf"(?<![\w\-])({_NON_TITLE_NAME_WORD}(?:[ \t]+{_NON_TITLE_NAME_WORD}){{1,2}})"
+    rf"[ \t]+\([ \t]*{_PAREN_BIRTH_CUE}[ \t:]*(?:(?i:am)[ \t]+)?{_DATE.pattern}[ \t]*\)"
+)
+
 
 def detect_rules(text: str, require_iban_checksum: bool = False) -> list[Detection]:
     """Run every rule. Overlaps are left in; the masking step resolves them."""
@@ -120,16 +135,21 @@ def detect_rules(text: str, require_iban_checksum: bool = False) -> list[Detecti
         found.append(Detection(m.start("value"), m.end("value"), "CUSTOMER_ID", "rules"))
     for m in _ADDRESS.finditer(text):
         found.append(Detection(m.start(), m.end(), "ADDRESS", "rules"))
+    for m in _TITLE_NAME.finditer(text):
+        found.append(Detection(m.start(1), m.end(1), "PERSON", "rules"))
+    for m in _BIRTH_CUE_NAME.finditer(text):
+        found.append(Detection(m.start(1), m.end(1), "PERSON", "rules"))
     return _drop_contained(found)
 
 
 def _drop_contained(found: list[Detection]) -> list[Detection]:
     """A phone match inside an IBAN or an ID inside an address says nothing new: keep the outer one."""
+    unique = list(dict.fromkeys(found))
     keep = []
-    for d in found:
+    for d in unique:
         inside = any(
             o is not d and o.start <= d.start and d.end <= o.end and (o.end - o.start) > (d.end - d.start)
-            for o in found
+            for o in unique
         )
         if not inside:
             keep.append(d)

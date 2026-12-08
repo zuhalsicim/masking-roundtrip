@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Zuhal Karadavut
 
 from maskrt import dataset, pipeline, report
+from maskrt.masking import mask
 from maskrt.ner import split_at_newlines
 from maskrt.rules import detect_rules, iban_checksum_ok
 
@@ -25,6 +26,88 @@ def test_structured_formats() -> None:
         ("DATE_OF_BIRTH", "17.06.1989"),
         ("ADDRESS", "Quittenweg 7, 34121 Kassel"),
     ]
+
+
+def test_a_title_introduces_the_name_and_not_the_ordinary_word() -> None:
+    text = (
+        "Herr Bauer fragt, ob der Bauer vom Gut liefert. "
+        "Frau Sommer plant die Messe im Sommer. "
+        "Dear Ms Achterberg, Herr Petrović schreibt."
+    )
+    people = [value for kind, value in found(text) if kind == "PERSON"]
+    assert people == ["Bauer", "Sommer", "Achterberg", "Petrović"]
+
+
+def test_consecutive_titles_are_consumed_before_the_name() -> None:
+    assert found("Herr Dr. Müller kommt.") == [("PERSON", "Müller")]
+    assert found("Dr. Müller kommt.") == [("PERSON", "Müller")]
+    assert found("Frau Prof. Dr. Anna Schmidt kommt.") == [("PERSON", "Anna Schmidt")]
+
+
+def test_title_names_do_not_cross_line_breaks() -> None:
+    assert found("Herr Müller\nAnna Schmidt") == [("PERSON", "Müller")]
+    text = "Herr Müller\nFrau Anna Schmidt"
+    assert found(text) == [("PERSON", "Müller"), ("PERSON", "Anna Schmidt")]
+    masked = mask(text, detect_rules(text))
+    assert masked.masked == "Herr [PERSON_1]\nFrau [PERSON_2]"
+    assert masked.mapping == {"[PERSON_1]": "Müller", "[PERSON_2]": "Anna Schmidt"}
+
+
+def test_name_before_parenthetical_birth_date_is_masked() -> None:
+    text = (
+        "New starters in December:\n"
+        "- Isla McKenzie (DOB 1999-04-12), marketing intern\n"
+        "- Arjun Mehta (DOB 1994-10-03), backend developer, starts 1 Dec 2026\n"
+        "Laptops (asset tags 7781 and 7782) are ordered."
+    )
+    assert found(text) == [
+        ("PERSON", "Isla McKenzie"),
+        ("DATE_OF_BIRTH", "1999-04-12"),
+        ("PERSON", "Arjun Mehta"),
+        ("DATE_OF_BIRTH", "1994-10-03"),
+    ]
+    masked = mask(text, detect_rules(text))
+    assert "Isla McKenzie" not in masked.masked
+    assert "Arjun Mehta" not in masked.masked
+    assert "[PERSON_1] (DOB [DATE_OF_BIRTH_1])" in masked.masked
+    assert "[PERSON_2] (DOB [DATE_OF_BIRTH_2])" in masked.masked
+
+
+def test_parenthetical_birth_date_rule_handles_german_titles_and_non_matches() -> None:
+    assert found("- Emma Sauer (* 04.07.2001), Werkstudentin") == [
+        ("PERSON", "Emma Sauer"),
+        ("DATE_OF_BIRTH", "04.07.2001"),
+    ]
+    assert found("Frau Emma Sauer (geb. 04.07.2001)") == [
+        ("PERSON", "Emma Sauer"),
+        ("DATE_OF_BIRTH", "04.07.2001"),
+    ]
+    assert found("Isla McKenzie (asset tag 7781)") == []
+    assert found("Isla McKenzie\n(DOB 1999-04-12)") == [("DATE_OF_BIRTH", "1999-04-12")]
+    assert found("22301 Hamburg, geb. 11.11.1990") == [("DATE_OF_BIRTH", "11.11.1990")]
+
+
+def test_title_names_in_the_corpus_lie_inside_labelled_people() -> None:
+    published_leaks_now_covered = {
+        ("de-04", "Sommer"),
+        ("de-09", "Nguyen"),
+        ("de-17", "Bauer"),
+        ("de-18", "Petrović"),
+        ("en-17", "Isla McKenzie"),
+        ("en-20", "Achterberg"),
+    }
+    covered: set[tuple[str, str]] = set()
+    for doc in dataset.load_documents():
+        people = [span for span in doc.spans if span.type == "PERSON"]
+        detections = [det for det in detect_rules(doc.text) if det.type == "PERSON"]
+        for det in detections:
+            owners = [span for span in people if span.start <= det.start and det.end <= span.end]
+            assert owners, (doc.id, doc.text[det.start : det.end])
+        for span in people:
+            if any(det.start <= span.start and span.end <= det.end for det in detections):
+                covered.add((doc.id, span.text))
+    assert published_leaks_now_covered <= covered
+    assert ("en-17", "Arjun Mehta") in covered
 
 
 def test_english_formats() -> None:
