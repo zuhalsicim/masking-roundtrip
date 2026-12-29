@@ -2,9 +2,52 @@
 
 [![ci](https://github.com/zuhalsicim/masking-roundtrip/actions/workflows/ci.yml/badge.svg)](https://github.com/zuhalsicim/masking-roundtrip/actions/workflows/ci.yml)
 
-If you mask personal data before a text goes to an LLM, how much still leaks, and do the placeholders survive the answer? On 48 invented German and English business texts with 176 hand-labelled values, the measured run of rules plus spaCy let 14 values through (8.0 %, 95 % interval 4.0 to 12.2 %), all of them names. Later rules also mask a capitalized name written after a title or immediately before a parenthetical birth-date cue; the tables were not recomputed after those changes. Qwen2.5-1.5B-Instruct (llama.cpp, CPU) gives back 95.1 % of the placeholders unchanged, and 98.7 % when the prompt tells it to copy them. The figures are in [results/detection.json](results/detection.json) and [results/roundtrip.json](results/roundtrip.json).
+A local PII masking guard that redacts German and English personal data into numbered placeholders (`[PERSON_1]`, `[EMAIL_1]`, `[IBAN_1]`) before text reaches an LLM, restores original values from the model's response using a caller-local mapping, and measures both leakage and round-trip placeholder survival.
 
-To reproduce: `python -m maskrt all` with Python 3.12 on a CPU, after putting the model files into `models/` (see [How to rerun](#how-to-rerun); the model step takes about 3 minutes).
+On 48 invented German and English business texts with 176 hand-labelled values, the measured run of rules plus spaCy let 14 values through (8.0 %, 95 % interval 4.0 to 12.2 %), all of them names. Later rules also mask a capitalized name written after a title or immediately before a parenthetical birth-date cue, plus international parenthesized and dashed US phone formats; the tables below were not recomputed after those changes. Qwen2.5-1.5B-Instruct (llama.cpp, CPU) gives back 95.1 % of the placeholders unchanged, and 98.7 % when the prompt tells it to copy them. The figures are in [results/detection.json](results/detection.json) and [results/roundtrip.json](results/roundtrip.json).
+
+## Using the guard
+
+```python
+from maskrt.guard import MaskingGuard
+
+guard = MaskingGuard(mode="auto")  # uses installed spaCy models + rules, or rules alone if absent
+result = guard.protect("Contact Martin Koch at martin@firma.example or +49 160 0731 4482.")
+# result.masked  -> "Contact [PERSON_1] at [EMAIL_1] or [PHONE_1]."
+# result.mapping -> {"[PERSON_1]": "Martin Koch", ...}  (kept locally, never sent to the model)
+
+restored = guard.restore("Confirmed for [Person 1] ([EMAIL_1]).", result.mapping)
+# -> "Confirmed for Martin Koch (martin@firma.example)."
+```
+
+From the command line:
+
+```bash
+python -m maskrt guard "Contact Martin Koch at martin@firma.example"
+echo "Wire IBAN DE89 3704 0044 0532 0130 00" | python -m maskrt guard --mode rules
+```
+
+### Guard scope (what is protected and what is not)
+
+- **Protected (in scope):** Personal data (PII) in German and English text: e-mail addresses (`EMAIL`), phone numbers (`PHONE`, German, UK, US, and international E.164-like forms), bank IBANs (`IBAN`), dates of birth (`DATE_OF_BIRTH`, with a birth-word cue), customer/employee/account IDs (`CUSTOMER_ID`, with a keyword cue), German and UK/US postal addresses (`ADDRESS`), and person names (`PERSON`, via title/DOB rules plus spaCy NER).
+- **Not claimed (out of scope):** API keys, JWTs, passwords, IP addresses, payment card numbers, national ID numbers, encoded or obfuscated secrets, organization names (`ORG`), and agent tool-call action routing.
+
+### Running the Drawerrr public data-leakage harness
+
+`drawerrr_adapter.py` exposes `redact(text: str) -> str` for [eval-harness-core](https://github.com/drawerrr-challenge/eval-harness-core) and [eval-data-leakage](https://github.com/drawerrr-challenge/eval-data-leakage). With both installed (and spaCy models downloaded below), run the in-scope public text categories (`email`, `iban`, `phone`, `lookalike`):
+
+```bash
+for cat in email iban phone lookalike; do
+  python -m drawerrr_eval run --outcome data_leakage \
+    --adapter /path/to/masking-roundtrip/drawerrr_adapter.py \
+    --cases /path/to/eval-data-leakage/cases/public/data_leakage/text/$cat \
+    --out results_eval_${cat}.json
+done
+```
+
+By default `drawerrr_adapter.py` runs `MaskingGuard(mode="auto")`, which combines the structured rules with installed German and English spaCy NER models (`de_core_news_sm`, `en_core_web_sm`), dropping digit-bearing NER false positives on hashes and version strings, and falls back to rules-only if no spaCy models are present. Set `MASKRT_GUARD_MODE=rules` or `MASKRT_GUARD_MODE=combined` to override.
+
+To reproduce the full benchmark run: `python -m maskrt all` with Python 3.12 on a CPU, after fetching the models below (see [How to rerun](#how-to-rerun); the model step takes about 3 minutes).
 
 ## Kurzfassung
 
@@ -144,14 +187,32 @@ Test set version `8f2a64384296` (first 12 digits of the SHA-256 of `data/documen
 
 Python 3.12 and, for the page, Node 24.
 
-```
+```bash
 python -m venv .venv
-.venv\Scripts\pip install -r requirements-dev.txt      # Linux/macOS: .venv/bin/pip
+.venv/bin/pip install -r requirements-dev.txt        # Windows: .venv\Scripts\pip
 ```
 
-The models are files, not packages. They go into `models/` (not in git):
+### Fetching the spaCy models
 
-- spaCy models: the conda-forge packages `spacy-model-xx_ent_wiki_sm`, `spacy-model-de_core_news_sm`, `spacy-model-en_core_web_sm`, version 3.8.0 (noarch). Unpack each and copy its folder `<name>-3.8.0` (the one with `meta.json`) to `models/spacy/`. They are the same model packages spaCy publishes on GitHub and Hugging Face; conda-forge was used because those hosts did not answer from the machine of this run.
+`maskrt/ner.py` checks `models/spacy/<name>-3.8.0` first and otherwise loads standard installed spaCy packages. Pick whichever install method fits your machine:
+
+1. **Standard spaCy download (easiest):**
+   ```bash
+   python -m spacy download xx_ent_wiki_sm
+   python -m spacy download de_core_news_sm
+   python -m spacy download en_core_web_sm
+   ```
+2. **Exact 3.8.0 wheels matching the published benchmark:**
+   ```bash
+   pip install \
+     https://github.com/explosion/spacy-models/releases/download/xx_ent_wiki_sm-3.8.0/xx_ent_wiki_sm-3.8.0-py3-none-any.whl \
+     https://github.com/explosion/spacy-models/releases/download/de_core_news_sm-3.8.0/de_core_news_sm-3.8.0-py3-none-any.whl \
+     https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+   ```
+3. **Offline local directory (`models/spacy/`):** unpack the conda-forge noarch packages `spacy-model-xx_ent_wiki_sm`, `spacy-model-de_core_news_sm`, and `spacy-model-en_core_web_sm` (version 3.8.0) and place each `<name>-3.8.0` folder (the one containing `meta.json`) under `models/spacy/` (or set `MASKRT_MODELS=<dir>`).
+
+### Optional language model (only needed for `python -m maskrt model` / `all`)
+
 - Language model: `models/qwen2.5-1.5b-instruct-q4_K_M.gguf`, SHA-256 `183715c435899236895da3869489cc30ac241476b4971a20285b1a462818a5b4` (986048512 bytes). It is the model layer of `qwen2.5:1.5b-instruct` in the Ollama registry, fetched as `https://registry.ollama.ai/v2/library/qwen2.5/blobs/sha256:183715c4...`. Qwen's own GGUF on Hugging Face (`Qwen/Qwen2.5-1.5B-Instruct-GGUF`, file `qwen2.5-1.5b-instruct-q4_k_m.gguf`) should work the same; it is a different file and was not measured.
 - llama.cpp: `llama-server` from conda-forge, `llama.cpp=12418=cpu_mkl_h4af3a8a_0`, e.g. `conda create -p .llama -c conda-forge llama.cpp=12418=cpu_mkl_h4af3a8a_0`. Or any `llama-server` on the PATH, or `MASKRT_LLAMA_SERVER=<path>`.
 
@@ -173,8 +234,9 @@ The page: `cd web && npm ci && npm run dev`. It shows one document at a time: or
 
 ## What is tested
 
-`pytest` (33 tests) and `ruff check .`; GitHub Actions also checks the manifest, runs `python -m maskrt smoke` (rules only, no model, a made-up answer through unmasking) and type-checks and builds the page.
+`pytest`, `mypy`, `vulture`, `pylint` duplicate-code check, `lint-imports`, and `ruff`; GitHub Actions also checks the manifest, runs `python -m maskrt smoke` (rules only, no model, a made-up answer through unmasking), and type-checks and builds the page.
 
+- Guard (`tests/test_guard.py`): end-to-end leak-stopping across German and English PII (e-mail, IBAN, phone, DOB, customer ID, address, person names), preservation of benign technical lookalikes (hashes, UUIDs, semver, timestamps, hex colors, all-zero dummy numbers), round-trip restore, spaCy model fallback and missing-model instructions, `drawerrr_adapter.py`, and the `maskrt guard` CLI.
 - Masking (`tests/test_masking.py`): same value, same placeholder; numbering per type; surname linked to the full name; ambiguous first name not linked; phone numbers with different spacing; merging of overlaps; offsets; strict and robust unmasking, including invented placeholders and prose that must stay; a round trip without a model gives back the original.
 - Metrics (`tests/test_metrics.py`): protected, partly masked and over-masked spans; the half-inside rule; summary per type and language; the bootstrap interval contains the estimate and repeats with the same seed; split and merged people.
 - Survival (`tests/test_survival.py`): exact, altered, invented and dropped placeholders; leaked values repeated by the model; counts before and after robust unmasking.
@@ -190,6 +252,7 @@ Not tested: the spaCy models and the language model themselves (they are measure
 | `maskrt/dataset.py` | Parses the labels into offsets, builds `documents.json`, checks the manifest. |
 | `maskrt/rules.py`, `maskrt/ner.py` | The detectors. |
 | `maskrt/spans.py`, `maskrt/masking.py` | Merging, placeholders, strict and robust unmasking. |
+| `maskrt/guard.py`, `drawerrr_adapter.py` | Active PII guard API (`MaskingGuard`, `redact`) and Drawerrr harness adapter. |
 | `maskrt/metrics.py`, `maskrt/survival.py` | Leakage, precision, recall, bootstrap; placeholder survival. |
 | `maskrt/llm.py` | Starts `llama-server` and sends the prompts. |
 | `maskrt/pipeline.py`, `maskrt/__main__.py`, `maskrt/report.py` | The steps, the command line, the tables. |

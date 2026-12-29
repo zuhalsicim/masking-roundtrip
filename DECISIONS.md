@@ -20,6 +20,10 @@ Small instruction models (`Qwen2.5-1.5B-Instruct` at `Q4_K_M`) frequently alter 
 
 A labelled PII span counts as *protected* (`span_protected` in `maskrt/metrics.py`) only when *every* non-whitespace character of the span falls inside a masked interval; masking `"Martin"` while leaving `"Koch"` unmasked counts as a leak (`recall = 1 - leak_rate`). All `data/` documents are synthetic German and English messages verified by tests (`tests/test_rules_and_data.py`) to use exclusively RFC 2606 reserved email domains (`.example`, `example.com/.org/.net`) and invalid ISO 13616 IBAN checksums, locked by `data/MANIFEST.sha256`. Rejected: token-overlap F1 that gives partial credit for half-leaked phone numbers or names, or testing on scraped real personal data.
 
+### Active guard entrypoint, spaCy package fallback, and digit-free NER guard filter
+
+`maskrt/guard.py` (`MaskingGuard` and `redact`) and the standalone `drawerrr_adapter.py` expose the masking pipeline directly as an outbound PII redaction and round-trip guard (`python -m maskrt guard` and `drawerrr-eval-core` `--adapter drawerrr_adapter.py`). `maskrt/ner.py` checks `models/spacy/<name>-3.8.0` first for offline reproducibility and otherwise falls back to standard installed spaCy packages (`python -m spacy download ...`), failing with the exact download command when a requested model is absent. In `MaskingGuard`, `mode="auto"` prefers the faster, higher-precision language models (`de_core_news_sm`, `en_core_web_sm`) before `xx_ent_wiki_sm` and degrades to rules-only if no spaCy model is installed, and drops NER `PERSON`/`LOCATION` hits containing digits so small models do not corrupt version tags, hex colors, or short hashes. Rejected: requiring manual tarball unpacking when standard spaCy model wheels are installed, or loading all three spaCy pipelines unconditionally per subprocess invocation.
+
 ## Checks and CI
 
 ### pre-commit runs the checks

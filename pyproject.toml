@@ -78,7 +78,7 @@ type = "layers"
 containers = ["maskrt"]
 layers = [
     "__main__",
-    "pipeline | report",
+    "pipeline | report | guard",
     "survival | metrics | llm",
     "masking | ner | rules | dataset",
     "spans",

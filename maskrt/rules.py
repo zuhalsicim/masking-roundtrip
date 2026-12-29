@@ -28,19 +28,17 @@ def iban_checksum_ok(value: str) -> bool:
     return int(digits) % 97 == 1
 
 
-# International (+49 ..., +44 ...), national with a leading 0, and the US form (614) 555-0142.
+# International (+49 ..., +44 ..., +1 (555) ...), national with a leading 0,
+# and US forms (614) 555-0142 or 555-010-0999.
 _PHONE = re.compile(
-    r"(?<![\w+])(?:"
-    r"\+\d{1,3}(?:[ \-]?\(0\))?(?:[ \-/]?\d{1,5}){2,6}"
+    r"(?<![\w+\-])(?:"
+    r"\+\d{1,3}(?:[ \-]?\(\d{1,5}\))?(?:[ \-/]?\d{1,5}){2,6}"
     r"|\(0\d{2,5}\)[ \-/]?\d{1,4}(?:[ \-]?\d{1,4}){0,4}"
     r"|0\d{2,5}(?:[ \-/]?\d{1,5}){1,5}"
     r"|\(\d{3}\) ?\d{3}-\d{4}"
-    r")(?![\w])"
+    r"|[2-9]\d{2}-\d{3}-\d{4}"
+    r")(?![\w\-])"
 )
-
-
-def _digit_count(s: str) -> int:
-    return sum(c.isdigit() for c in s)
 
 
 _MONTHS = (
@@ -120,13 +118,19 @@ def detect_rules(text: str, require_iban_checksum: bool = False) -> list[Detecti
     found: list[Detection] = []
     for m in _EMAIL.finditer(text):
         found.append(Detection(m.start(), m.end(), "EMAIL", "rules"))
+    iban_spans: list[tuple[int, int]] = []
     for m in _IBAN.finditer(text):
+        iban_spans.append((m.start(), m.end()))
         if not require_iban_checksum or iban_checksum_ok(m.group()):
             found.append(Detection(m.start(), m.end(), "IBAN", "rules"))
     for m in _PHONE.finditer(text):
         value = m.group().rstrip(" -/")
-        if 7 <= _digit_count(value) <= 15:
-            found.append(Detection(m.start(), m.start() + len(value), "PHONE", "rules"))
+        p_start, p_end = m.start(), m.start() + len(value)
+        if any(s <= p_start and p_end <= e for s, e in iban_spans):
+            continue
+        digits = [c for c in value if c.isdigit()]
+        if 7 <= len(digits) <= 15 and any(c != "0" for c in digits):
+            found.append(Detection(p_start, p_end, "PHONE", "rules"))
     for m in _DATE.finditer(text):
         window = text[max(0, m.start() - _BIRTH_WINDOW) : m.start()]
         if _BIRTH_CONTEXT.search(window):

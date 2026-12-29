@@ -34,17 +34,38 @@ def model_path(name: str) -> Path:
     return MODELS_DIR / "spacy" / f"{name}-{SPACY_MODEL_VERSION}"
 
 
-def _load(name: str) -> Any:
-    import spacy
-
-    nlp = spacy.load(model_path(name))
+def _configure_pipes(nlp: Any) -> Any:
     keep = {"ner"} | {n for n in ("tok2vec",) if n in nlp.pipe_names}
     nlp.select_pipes(enable=[n for n in nlp.pipe_names if n in keep])
     return nlp
 
 
+def load_model(name: str) -> Any:
+    """Load from models/spacy/<name>-<version> first, then fall back to an installed spaCy package."""
+    import spacy
+
+    local_dir = model_path(name)
+    if local_dir.is_dir():
+        return _configure_pipes(spacy.load(local_dir))
+    try:
+        return _configure_pipes(spacy.load(name))
+    except OSError as exc:
+        raise FileNotFoundError(
+            f"spaCy model {name!r} not found at {local_dir} or as an installed package. "
+            f"Install it with: python -m spacy download {name}"
+        ) from exc
+
+
+def load_optional(name: str) -> Any | None:
+    """Return a loaded spaCy pipeline if available locally or as an installed package, else None."""
+    try:
+        return load_model(name)
+    except (FileNotFoundError, ImportError):
+        return None
+
+
 def model_meta(name: str) -> dict[str, Any]:
-    nlp = _load(name)
+    nlp = load_model(name)
     return {k: nlp.meta.get(k) for k in ("name", "lang", "version", "license", "spacy_version")}
 
 
@@ -68,7 +89,7 @@ def split_at_newlines(start: int, end: int, text: str) -> list[tuple[int, int]]:
     return parts
 
 
-def _entities(nlp: Any, text: str, source: str) -> list[Detection]:
+def detect_entities(nlp: Any, text: str, source: str = "ner") -> list[Detection]:
     found = []
     for ent in nlp(text).ents:
         type_ = LABEL_MAP.get(ent.label_)
@@ -83,17 +104,17 @@ class MultiNer:
     """xx_ent_wiki_sm for every document."""
 
     def __init__(self) -> None:
-        self.nlp = _load(SPACY_MODELS["multi"])
+        self.nlp = load_model(SPACY_MODELS["multi"])
 
     def __call__(self, text: str, _lang: str) -> list[Detection]:
-        return _entities(self.nlp, text, "ner")
+        return detect_entities(self.nlp, text, "ner")
 
 
 class LangNer:
     """One spaCy model per language, chosen by the document's language."""
 
     def __init__(self) -> None:
-        self.nlps = {lang: _load(SPACY_MODELS[lang]) for lang in ("de", "en")}
+        self.nlps = {lang: load_model(SPACY_MODELS[lang]) for lang in ("de", "en")}
 
     def __call__(self, text: str, lang: str) -> list[Detection]:
-        return _entities(self.nlps[lang], text, "ner")
+        return detect_entities(self.nlps[lang], text, "ner")

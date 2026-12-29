@@ -6,10 +6,11 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import tempfile
 from pathlib import Path
 
-from . import dataset, pipeline, report
+from . import dataset, guard, pipeline, report
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -30,6 +31,11 @@ def main(argv: list[str] | None = None) -> None:
     a = sub.add_parser("all", help="detect, model, analyse, export, tables")
     a.add_argument("--limit", type=int, default=None)
     sub.add_parser("smoke", help="CI check without any model (rules only, temporary output)")
+    g = sub.add_parser("guard", help="redact personal data in text from an argument or stdin")
+    g.add_argument("text", nargs="?", default=None, help="input text (reads stdin when omitted)")
+    g.add_argument("--mode", choices=("auto", "rules", "lang", "multi", "combined"), default="auto")
+    g.add_argument("--language", choices=("both", "de", "en"), default="both")
+    g.add_argument("--iban-checksum", action="store_true", help="require valid ISO 13616 IBAN check digits")
     args = p.parse_args(argv)
 
     if args.cmd == "build-data":
@@ -72,6 +78,14 @@ def main(argv: list[str] | None = None) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             s = pipeline.smoke(Path(tmp))
         print(f"smoke ok: rules leak {s['leaked_spans']}/{s['labelled_spans']} labelled spans")
+    elif args.cmd == "guard":
+        raw = args.text if args.text is not None else sys.stdin.read()
+        protector = guard.MaskingGuard(
+            mode=args.mode,
+            language=args.language,
+            require_iban_checksum=args.iban_checksum,
+        )
+        print(protector.redact(raw))
 
 
 if __name__ == "__main__":
